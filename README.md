@@ -77,7 +77,15 @@ Endpoint JSON langsung: `/api/health` dan `/api/test?url=<link-youtube>`.
 4. Ekspor cookies `youtube.com` ke file `cookies.txt` (format Netscape) memakai ekstensi seperti **Get cookies.txt LOCALLY**. Pastikan ekstensi diizinkan berjalan di mode private.
 5. **Tutup jendela private itu tanpa logout.** Kalau browser tetap dipakai, YouTube merotasi cookies dan yang sudah diekspor jadi tidak berlaku.
 
-### 2. Masukkan ke Vercel sebagai environment variable
+### 2a. Cara cepat: tempel di halaman uji
+
+Di halaman uji, buka bagian **Login YouTube (cookies)**, lalu tempel isi `cookies.txt` atau klik **Pilih file cookies.txt**. Status di sampingnya harus menunjukkan `login ✓`, lalu klik **Jalankan uji**.
+
+- Cookies hanya dikirim untuk satu kali uji itu. Di server, cookies ditulis ke file sementara dan langsung dihapus setelah uji selesai. Tidak ada yang disimpan.
+- **Ingat di browser ini** menyimpan cookies di `localStorage` browser Anda. Gunakan hanya di perangkat pribadi, dan klik **Hapus** setelah selesai.
+- Siapa pun yang tahu URL Vercel Anda bisa membuka halaman uji ini, tapi mereka tidak bisa melihat cookies Anda karena cookies tidak disimpan di server.
+
+### 2b. Cara permanen: environment variable di Vercel
 
 Ubah dulu ke base64 supaya baris baru dan tab tidak rusak (di PowerShell, di folder tempat `cookies.txt` berada):
 

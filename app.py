@@ -5,7 +5,9 @@ dengan versi base64-nya. Lihat README.
 
 Endpoint:
   GET /api/health                -> info lingkungan (versi Python, yt-dlp, runtime JS, cookies)
-  GET /api/test?url=<youtube>    -> 3 langkah uji:
+  GET  /api/test?url=<youtube>   -> 3 langkah uji (cookies dari env, jika ada)
+  POST /api/test {url, cookies}  -> sama, memakai cookies yang ditempel di halaman (tidak disimpan)
+  Langkah uji:
       1. ambil info video (judul, durasi)
       2. ambil daftar format audio/video
       3. unduh 512 KB pertama audio, untuk memastikan file benar-benar bisa diambil
@@ -18,12 +20,14 @@ import platform
 import shutil
 import stat
 import sys
+import tempfile
 import time
 import urllib.request
 
 import yt_dlp
 from fastapi import FastAPI, Query
 from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
 
 app = FastAPI(title="Vercel × YouTube block test")
 
@@ -132,13 +136,52 @@ def _cookie_file() -> str | None:
         return None
     if not os.path.isfile(COOKIES_TMP):
         os.makedirs(TMP, exist_ok=True)
-        # Vercel kadang menyimpan baris baru sebagai "\n" literal.
-        text = raw.replace("\\n", "\n").replace("\\t", "\t").strip() + "\n"
-        if not text.startswith("# Netscape"):
-            text = "# Netscape HTTP Cookie File\n" + text
         with open(COOKIES_TMP, "w", encoding="utf-8") as fh:
-            fh.write(text)
+            fh.write(_normalize_cookies(raw))
     return COOKIES_TMP
+
+
+def _from_devtools(text: str) -> str | None:
+    """Ubah tabel cookie salinan Chrome DevTools (Name, Value, Domain, Path, Expires, Size, HttpOnly,
+    Secure, ...) ke baris Netscape cookies.txt. Mengembalikan None jika bukan format itu."""
+    import re
+    from datetime import datetime
+
+    out = []
+    for line in text.splitlines():
+        p = line.split("\t")
+        if not (len(p) >= 5 and p[1].upper() not in ("TRUE", "FALSE") and "." in p[2]
+                and p[3].startswith("/") and (re.match(r"\d{4}-\d{2}-\d{2}T", p[4]) or p[4].lower() == "session")):
+            continue
+        name, value, domain, path, expires = (x.strip() for x in p[:5])
+        http_only = len(p) > 6 and p[6].strip() == "✓"
+        secure = (len(p) > 7 and p[7].strip() == "✓") or name.startswith(("__Secure-", "__Host-"))
+        try:
+            exp = 0 if expires.lower() == "session" else int(
+                datetime.fromisoformat(expires.replace("Z", "+00:00")).timestamp())
+        except ValueError:
+            exp = 0
+        out.append("\t".join([
+            ("#HttpOnly_" if http_only else "") + domain,
+            "TRUE" if domain.startswith(".") else "FALSE",
+            path,
+            "TRUE" if secure else "FALSE",
+            str(exp),
+            name,
+            value,
+        ]))
+    return "\n".join(out) if out else None
+
+
+def _normalize_cookies(raw: str) -> str:
+    """Rapikan teks cookies.txt: CRLF Windows, "\n" literal (dari env Vercel), tabel DevTools, header Netscape."""
+    text = raw.replace("\r\n", "\n")
+    if "\n" not in text.strip() and "\\n" in text:
+        text = text.replace("\\n", "\n").replace("\\t", "\t")
+    text = (_from_devtools(text) or text).strip() + "\n"
+    if not text.startswith("# Netscape"):
+        text = "# Netscape HTTP Cookie File\n" + text
+    return text
 
 
 def _cookie_summary() -> dict:
@@ -207,8 +250,37 @@ def health():
     }
 
 
+class TestRequest(BaseModel):
+    url: str = Field(DEFAULT_URL, max_length=300)
+    # Isi cookies.txt (format Netscape). Hanya dipakai untuk request ini, tidak disimpan di server.
+    cookies: str | None = Field(None, max_length=200_000)
+
+
 @app.get("/api/test")
-def test(url: str = Query(DEFAULT_URL, max_length=300)):
+def test_get(url: str = Query(DEFAULT_URL, max_length=300)):
+    """Uji memakai cookies dari environment variable (jika ada)."""
+    return _run_test(url, _cookie_file(), "env")
+
+
+@app.post("/api/test")
+def test_post(body: TestRequest):
+    """Uji memakai cookies yang ditempel di halaman. File sementara dihapus setelah selesai."""
+    if not (body.cookies and body.cookies.strip()):
+        return _run_test(body.url, _cookie_file(), "env")
+    os.makedirs(TMP, exist_ok=True)
+    fd, path = tempfile.mkstemp(prefix="cookies-", suffix=".txt", dir=TMP)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(_normalize_cookies(body.cookies))
+        return _run_test(body.url, path, "request")
+    finally:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+
+def _run_test(url: str, cookies: str | None, cookie_source: str) -> dict:
     started = time.time()
     log = _Log()
     js = _js_runtime()
@@ -222,7 +294,6 @@ def test(url: str = Query(DEFAULT_URL, max_length=300)):
     }
     if js:
         opts["js_runtimes"] = {js[0]: {"path": js[1]}}
-    cookies = _cookie_file()
     if cookies:
         opts["cookiefile"] = cookies
 
@@ -231,6 +302,7 @@ def test(url: str = Query(DEFAULT_URL, max_length=300)):
         "region": os.getenv("VERCEL_REGION"),
         "js_runtime": js[0] if js else None,
         "cookies": bool(cookies),
+        "cookie_source": cookie_source if cookies else None,
         "steps": {},
     }
 

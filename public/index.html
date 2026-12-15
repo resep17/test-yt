@@ -18,7 +18,7 @@
       .card { background: var(--base); border-radius: 16px; padding: 20px;
         box-shadow: 6px 6px 12px var(--dark), -6px -6px 12px var(--light); }
       .row { display: flex; gap: 12px; flex-wrap: wrap; }
-      input { flex: 1; min-width: 220px; min-height: 48px; padding: 0 14px; font: inherit; color: var(--heading);
+      #url { flex: 1; min-width: 220px; min-height: 48px; padding: 0 14px; font: inherit; color: var(--heading);
         background: var(--base); border: 1px solid #d1dceb; border-radius: 9px;
         box-shadow: inset 2px 2px 5px var(--dark), inset -3px -3px 7px var(--light); outline: none; }
       button { min-height: 48px; padding: 0 20px; font: 600 1rem system-ui, sans-serif; color: var(--primary);
@@ -32,6 +32,14 @@
       pre { margin: 12px 0 0; padding: 12px; border-radius: 10px; overflow: auto; font-size: 12.5px; max-height: 360px;
         box-shadow: inset 2px 2px 5px var(--dark), inset -3px -3px 7px var(--light); }
       small { color: #56658a; }
+      summary { cursor: pointer; }
+      textarea { width: 100%; padding: 12px; font: 12.5px/1.4 ui-monospace, Consolas, monospace; color: var(--heading);
+        background: var(--base); border: 1px solid #d1dceb; border-radius: 9px; resize: vertical; outline: none;
+        box-shadow: inset 2px 2px 5px var(--dark), inset -3px -3px 7px var(--light); }
+      .filebtn { display: inline-flex; align-items: center; min-height: 48px; padding: 0 16px; font-weight: 600;
+        color: var(--primary); border: 1px solid #d1dceb; border-radius: 9px; cursor: pointer;
+        box-shadow: 3px 3px 6px var(--dark), -3px -3px 6px var(--light); }
+      :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
     </style>
   </head>
   <body>
@@ -41,9 +49,37 @@
         <small id="env">Memeriksa lingkungan server…</small>
       </div>
 
-      <form class="card row" id="form">
-        <input id="url" value="https://www.youtube.com/watch?v=jNQXAC9IVRw" aria-label="URL YouTube" />
-        <button id="btn">Jalankan uji</button>
+      <form class="card" id="form" style="display: grid; gap: 16px">
+        <div class="row">
+          <input id="url" value="https://www.youtube.com/watch?v=jNQXAC9IVRw" aria-label="URL YouTube" />
+          <button id="btn">Jalankan uji</button>
+        </div>
+
+        <details id="cookie-box">
+          <summary><b>Login YouTube (cookies)</b> <small id="cookie-status">— kosong</small></summary>
+          <div style="display: grid; gap: 12px; margin-top: 12px">
+            <p class="warn" style="margin: 0">
+              ⚠️ Cookies = akses login akun. Pakai <b>akun Google cadangan</b>. Cookies hanya dikirim untuk uji ini
+              dan langsung dihapus di server setelah selesai.
+            </p>
+            <textarea id="cookies" rows="6" spellcheck="false" autocomplete="off"
+              placeholder="# Netscape HTTP Cookie File&#10;.youtube.com	TRUE	/	TRUE	...	SAPISID	..."
+              aria-label="Isi cookies.txt"></textarea>
+            <small id="cookie-note" hidden>✓ Format tabel Chrome DevTools terdeteksi dan sudah diubah ke cookies.txt.</small>
+            <small>Format yang diterima: <b>cookies.txt</b> (Netscape) atau tabel yang disalin dari
+              <b>DevTools → Application → Cookies</b>.</small>
+            <div class="row" style="align-items: center">
+              <label class="filebtn">
+                📄 Pilih file cookies.txt
+                <input type="file" id="cookie-file" accept=".txt,text/plain" hidden />
+              </label>
+              <button type="button" id="cookie-clear">Hapus</button>
+              <label style="display: flex; gap: 8px; align-items: center">
+                <input type="checkbox" id="cookie-remember" /> Ingat di browser ini
+              </label>
+            </div>
+          </div>
+        </details>
       </form>
 
       <section class="card" id="out" hidden aria-live="polite"></section>
@@ -67,7 +103,13 @@
         $('out').hidden = false
         $('out').innerHTML = '<p>Menghubungi YouTube, tunggu 5–30 detik…</p>'
         try {
-          const res = await fetch('/api/test?url=' + encodeURIComponent($('url').value.trim()))
+          const cookies = $('cookies').value.trim()
+          const res = await fetch('/api/test', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ url: $('url').value.trim(), cookies: cookies || null }),
+          })
+          if (!res.ok) throw new Error(`HTTP ${res.status} ${(await res.text()).slice(0, 200)}`)
           const r = await res.json()
           const cls = r.verdict?.startsWith('LOLOS') ? 'ok' : r.blocked ? 'bad' : 'warn'
           const s = r.steps || {}
@@ -80,7 +122,7 @@
               <li>${mark(s.formats)} Daftar format ${s.formats ? `— ${s.formats.audio} audio, ${s.formats.video} video, maks ${s.formats.max_height}p` : ''}</li>
               <li>${mark(s.download)} Unduh 512 KB audio ${s.download?.ok ? `— HTTP ${s.download.status}, ${s.download.kbps} kbps` : ''}</li>
             </ul>
-            <small>Durasi uji ${r.seconds} dtk · region ${esc(r.region || 'lokal')} · JS runtime ${esc(r.js_runtime || 'tidak ada')} · cookies ${r.cookies ? 'dipakai' : 'tidak dipakai'}</small>
+            <small>Durasi uji ${r.seconds} dtk · region ${esc(r.region || 'lokal')} · JS runtime ${esc(r.js_runtime || 'tidak ada')} · cookies ${r.cookies ? (r.cookie_source === 'request' ? 'dari halaman' : 'dari env') : 'tidak dipakai'}</small>
             <pre>${esc(JSON.stringify(r, null, 2))}</pre>`
         } catch (err) {
           $('out').innerHTML = `<p class="verdict bad">Request gagal: ${esc(err.message)}</p>`
@@ -88,6 +130,90 @@
           $('btn').disabled = false
           $('btn').textContent = 'Jalankan uji'
         }
+      })
+
+      // ----- Cookies: tempel, pilih file, atau ingat di browser (localStorage) -----
+      const KEY = 'yt-test-cookies'
+
+      /**
+       * Tabel cookie yang disalin dari Chrome/Edge DevTools (Application → Cookies) berkolom:
+       * Name, Value, Domain, Path, Expires, Size, HttpOnly, Secure, SameSite, Partition, Cross Site, Priority.
+       * Ubah ke format Netscape cookies.txt yang dipakai yt-dlp.
+       */
+      const isDevtoolsRow = (p) =>
+        p.length >= 5 && !/^(TRUE|FALSE)$/i.test(p[1]) && /\./.test(p[2]) && p[3].startsWith('/') &&
+        (/^\d{4}-\d{2}-\d{2}T/.test(p[4]) || /^session$/i.test(p[4]))
+      const fromDevtools = (text) => {
+        const rows = text.split(/\r?\n/).map((l) => l.split('\t')).filter(isDevtoolsRow)
+        if (!rows.length) return null
+        const out = rows.map((p) => {
+          const [name, value, domain, path, expires] = p
+          const httpOnly = (p[6] || '').trim() === '✓'
+          const secure = (p[7] || '').trim() === '✓' || name.startsWith('__Secure-') || name.startsWith('__Host-')
+          const exp = /^session$/i.test(expires) ? 0 : Math.floor(Date.parse(expires) / 1000) || 0
+          const dom = domain.trim()
+          return [
+            (httpOnly ? '#HttpOnly_' : '') + dom,
+            dom.startsWith('.') ? 'TRUE' : 'FALSE',
+            path.trim(),
+            secure ? 'TRUE' : 'FALSE',
+            exp,
+            name.trim(),
+            value.trim(),
+          ].join('\t')
+        })
+        return '# Netscape HTTP Cookie File\n' + out.join('\n') + '\n'
+      }
+      const convertIfNeeded = () => {
+        const converted = fromDevtools($('cookies').value)
+        if (converted) {
+          $('cookies').value = converted
+          $('cookie-note').hidden = false
+        }
+      }
+
+      const summarize = (text) => {
+        const lines = text.split(/\r?\n/).filter((l) => l.trim() && (!l.startsWith('#') || l.startsWith('#HttpOnly_')))
+        const cookies = lines.map((l) => l.split('\t')).filter((p) => p.length >= 7)
+        const names = new Set(cookies.map((p) => p[5]))
+        const yt = cookies.filter((p) => p[0].replace('#HttpOnly_', '').endsWith('youtube.com')).length
+        const login = ['SAPISID', '__Secure-3PAPISID', 'LOGIN_INFO'].some((n) => names.has(n))
+        if (!text.trim()) return '— kosong'
+        if (!cookies.length) return '— ❌ format tidak dikenali (harus Netscape cookies.txt)'
+        return `— ${cookies.length} cookie (${yt} youtube.com) · ${login ? 'login ✓' : '⚠️ tidak ada cookie login'}`
+      }
+      const refresh = () => {
+        $('cookie-status').textContent = summarize($('cookies').value)
+        if ($('cookie-remember').checked) localStorage.setItem(KEY, $('cookies').value)
+      }
+      const saved = localStorage.getItem(KEY)
+      if (saved) {
+        $('cookies').value = saved
+        $('cookie-remember').checked = true
+      }
+      refresh()
+      $('cookies').addEventListener('input', () => {
+        convertIfNeeded()
+        refresh()
+      })
+      $('cookie-file').addEventListener('change', async (e) => {
+        const file = e.target.files[0]
+        if (file) $('cookies').value = await file.text()
+        e.target.value = ''
+        convertIfNeeded()
+        $('cookie-box').open = true
+        refresh()
+      })
+      $('cookie-clear').addEventListener('click', () => {
+        $('cookies').value = ''
+        $('cookie-note').hidden = true
+        localStorage.removeItem(KEY)
+        $('cookie-remember').checked = false
+        refresh()
+      })
+      $('cookie-remember').addEventListener('change', (e) => {
+        if (e.target.checked) localStorage.setItem(KEY, $('cookies').value)
+        else localStorage.removeItem(KEY)
       })
     </script>
   </body>

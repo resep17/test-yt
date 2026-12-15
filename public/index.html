@@ -56,6 +56,7 @@
       fetch('/api/health').then((r) => r.json()).then((h) => {
         $('env').textContent =
           `Python ${h.python} · yt-dlp ${h.yt_dlp} · JS runtime: ${h.js_runtime ? h.js_runtime.name : 'TIDAK ADA'}` +
+          ` · cookies: ${h.cookies.loaded ? (h.cookies.has_login ? `login ✓ (${h.cookies.count})` : `ada, tapi tanpa login (${h.cookies.count})`) : 'tidak ada'}` +
           (h.on_vercel ? ` · Vercel region ${h.region}` : ' · berjalan di lokal')
       }).catch(() => ($('env').textContent = 'Backend tidak merespons.'))
 
@@ -73,12 +74,13 @@
           const mark = (st) => (st ? (st.ok ? '✅' : '❌') : '⏭️')
           $('out').innerHTML = `
             <p class="verdict ${cls}">${esc(r.verdict)}</p>
+            ${r.cookie_warning ? `<p class="warn"><b>⚠️ ${esc(r.cookie_warning)}</b></p>` : ''}
             <ul>
               <li>${mark(s.info)} Ambil info video ${s.info?.ok ? `— “${esc(s.info.title)}”` : ''}</li>
               <li>${mark(s.formats)} Daftar format ${s.formats ? `— ${s.formats.audio} audio, ${s.formats.video} video, maks ${s.formats.max_height}p` : ''}</li>
               <li>${mark(s.download)} Unduh 512 KB audio ${s.download?.ok ? `— HTTP ${s.download.status}, ${s.download.kbps} kbps` : ''}</li>
             </ul>
-            <small>Durasi uji ${r.seconds} dtk · region ${esc(r.region || 'lokal')} · JS runtime ${esc(r.js_runtime || 'tidak ada')}</small>
+            <small>Durasi uji ${r.seconds} dtk · region ${esc(r.region || 'lokal')} · JS runtime ${esc(r.js_runtime || 'tidak ada')} · cookies ${r.cookies ? 'dipakai' : 'tidak dipakai'}</small>
             <pre>${esc(JSON.stringify(r, null, 2))}</pre>`
         } catch (err) {
           $('out').innerHTML = `<p class="verdict bad">Request gagal: ${esc(err.message)}</p>`
